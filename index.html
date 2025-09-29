@@ -1,0 +1,178 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Leaflet Web Map with GeoJSON from URLs</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        #map {
+            height: 100vh;
+            width: 100%;
+        }
+        
+        .leaflet-control-layers {
+            background: white;
+            border-radius: 4px;
+            box-shadow: 0 1px 5px rgba(0,0,0,0.4);
+        }
+        
+        body {
+            margin: 0;
+            padding: 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="map"></div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <script>
+        // Initialize the map
+        const map = L.map('map').setView([0, 0], 2);
+        
+        // Google Satellite XYZ tile layer
+        const googleSatellite = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+            attribution: '&copy; Google Maps',
+            maxZoom: 20
+        }).addTo(map);
+        
+        // Define GeoJSON URLs
+        const geojsonUrls = {
+            layer1: 'palm.geojson',
+            layer2: 'NRF_sim.geojson',
+            layer3: 'DNP_sim.geojson',
+            layer4: 'sheet.geojson',
+            // layer5: 'https://raw.githubusercontent.com/martynafford/natural-earth-geojson/master/110m/cultural/ne_110m_admin_0_countries.geojson'
+        };
+        
+        // Layer names for display
+        const layerNames = {
+            layer1: "Palm Location",
+            layer2: "National Reserve Forests",
+            layer3: "National Parks",
+            layer4: "Thailand Sheet",
+            //layer5: "Countries (Simplified)"
+        };
+        
+        // Create layer groups and overlay maps
+        const geojsonLayers = {};
+        const overlayMaps = {};
+        let loadedLayers = 0;
+        const totalLayers = Object.keys(geojsonUrls).length;
+        let allBounds = L.latLngBounds([]);
+        
+        // Style functions for different geometry types
+        function getPointStyle(feature) {
+            return {
+                radius: 6,
+                fillColor: "#ff7800",
+                color: "#000",
+                weight: 1,
+                opacity: 1,
+                fillOpacity: 0.8
+            };
+        }
+        
+        function getLineStyle(feature) {
+            return {
+                color: "#3388ff",
+                weight: 3,
+                opacity: 0.7
+            };
+        }
+        
+        function getPolygonStyle(feature) {
+            return {
+                fillColor: "#00ff00",
+                weight: 2,
+                opacity: 1,
+                color: '#006400',
+                fillOpacity: 0.3
+            };
+        }
+        
+        // Function to load GeoJSON from URL
+        function loadGeoJSON(url, layerKey, layerName) {
+            fetch(url)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    // Determine style based on first feature geometry type
+                    let styleFunction;
+                    if (data.features && data.features.length > 0) {
+                        const firstGeometryType = data.features[0].geometry.type;
+                        if (firstGeometryType === "Point" || firstGeometryType === "MultiPoint") {
+                            styleFunction = getPointStyle;
+                        } else if (firstGeometryType === "LineString" || firstGeometryType === "MultiLineString") {
+                            styleFunction = getLineStyle;
+                        } else {
+                            styleFunction = getPolygonStyle;
+                        }
+                    }
+                    
+                    // Create the GeoJSON layer
+                    geojsonLayers[layerKey] = L.geoJSON(data, {
+                        pointToLayer: function(feature, latlng) {
+                            return L.circleMarker(latlng, getPointStyle(feature));
+                        },
+                        style: styleFunction,
+                        onEachFeature: function(feature, layer) {
+                            let popupContent = layerName;
+                            if (feature.properties) {
+                                // Try to find a meaningful property for popup
+                                const nameProps = ['name', 'NAME', 'Name', 'country', 'Country'];
+                                for (let prop of nameProps) {
+                                    if (feature.properties[prop]) {
+                                        popupContent = feature.properties[prop];
+                                        break;
+                                    }
+                                }
+                            }
+                            layer.bindPopup(popupContent);
+                        }
+                    });
+                    
+                    // Add to overlay maps for layer control
+                    overlayMaps[layerName] = geojsonLayers[layerKey];
+                    
+                    // Extend bounds
+                    if (geojsonLayers[layerKey].getBounds().isValid()) {
+                        allBounds.extend(geojsonLayers[layerKey].getBounds());
+                    }
+                    
+                    loadedLayers++;
+                    if (loadedLayers === totalLayers) {
+                        // All layers loaded, add layer control and fit bounds
+                        L.control.layers(null, overlayMaps).addTo(map);
+                        if (allBounds.isValid()) {
+                            map.fitBounds(allBounds);
+                        }
+                    }
+                })
+                .catch(error => {
+                    console.error(`Error loading GeoJSON from ${url}:`, error);
+                    loadedLayers++;
+                    if (loadedLayers === totalLayers) {
+                        L.control.layers(null, overlayMaps).addTo(map);
+                    }
+                });
+        }
+        
+        // Load all GeoJSON layers
+        Object.keys(geojsonUrls).forEach((layerKey) => {
+            loadGeoJSON(geojsonUrls[layerKey], layerKey, layerNames[layerKey]);
+        });
+    </script>
+</body>
+</html>
